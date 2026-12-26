@@ -1,0 +1,341 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roblox Server Scanner</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #090b11;
+  --panel: #111722;
+  --border: #273246;
+  --muted: #96a3b8;
+  --accent: #7188ff;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: #f1f3f9;
+  font: 15px Arial, sans-serif;
+}
+header {
+  padding: 22px max(5%, calc((100% - 1100px)/2));
+  border-bottom: 1px solid var(--border);
+  background: #101622;
+}
+header strong { font-size: 21px; }
+header small { display: block; color: var(--muted); margin-top: 6px; }
+main { max-width: 1100px; margin: 35px auto; padding: 0 20px; }
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 22px;
+  margin-bottom: 20px;
+}
+h2 { font-size: 16px; margin-top: 0; }
+input, select, button {
+  min-height: 44px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #192232;
+  color: white;
+  font-size: 14px;
+}
+input { width: 100%; }
+button {
+  background: var(--accent);
+  border: 0;
+  cursor: pointer;
+  font-weight: bold;
+}
+button:disabled { opacity: .5; cursor: not-allowed; }
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 15px;
+}
+.stat {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  padding: 19px;
+  border-radius: 10px;
+}
+.stat small, .muted { color: var(--muted); }
+.stat strong { display: block; font-size: 27px; margin-top: 10px; }
+.status { color: var(--muted); font-size: 13px; }
+table { width: 100%; border-collapse: collapse; }
+th, td {
+  text-align: left;
+  padding: 14px 9px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+th { color: var(--muted); }
+.item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.item button { background: #553747; }
+.notice {
+  border: 1px solid #51452c;
+  background: #292318;
+  color: #e7d3a5;
+  border-radius: 8px;
+  padding: 13px;
+  font-size: 13px;
+}
+@media(max-width:650px) {
+  .stats { grid-template-columns: 1fr; }
+  .controls > * { flex: 1; }
+}
+</style>
+</head>
+<body>
+<header>
+  <strong>◈ Roblox Server Scanner</strong>
+  <small>PUBLIC SERVER ANALYTICS</small>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Experience</h2>
+    <label for="game">Roblox game URL or Place ID</label>
+    <input id="game" placeholder="Enter game URL or Place ID">
+    <div class="controls">
+      <button id="scan">Scan servers</button>
+      <label>
+        <span class="muted">Auto-refresh</span><br>
+        <select id="interval">
+          <option value="0">Off</option>
+          <option value="60000" selected>60 seconds</option>
+          <option value="120000">2 minutes</option>
+          <option value="300000">5 minutes</option>
+        </select>
+      </label>
+    </div>
+    <p class="status" id="status" aria-live="polite">Waiting for a game.</p>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><small>Servers loaded</small><strong id="count">0</strong></div>
+    <div class="stat"><small>Listed players</small><strong id="players">0</strong></div>
+    <div class="stat"><small>Available spaces</small><strong id="spaces">0</strong></div>
+  </section>
+
+  <section class="panel" style="margin-top:20px">
+    <h2>Server browser</h2>
+    <div class="controls">
+      <input id="filter" placeholder="Filter by server ID">
+      <select id="sort">
+        <option value="most">Most players</option>
+        <option value="least">Fewest players</option>
+        <option value="space">Most open spaces</option>
+      </select>
+    </div>
+    <div style="overflow-x:auto;margin-top:15px">
+      <table>
+        <thead>
+          <tr><th>Server</th><th>Players</th><th>Capacity</th><th>Open</th></tr>
+        </thead>
+        <tbody id="results">
+          <tr><td colspan="4">No results yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="controls">
+      <button id="more" disabled>Load more</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Avatar item watchlist</h2>
+    <p class="muted">Save catalog IDs for your own reference.</p>
+    <label for="asset">Catalog asset ID</label>
+    <div class="controls">
+      <input id="asset" placeholder="Enter numeric asset ID">
+      <button id="add">Add item</button>
+    </div>
+    <div id="watchlist"></div>
+    <p class="notice">
+      Outfit matching is currently unsupported for arbitrary public
+      servers. Saved IDs are not checked against players.
+    </p>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let servers = [];
+let cursor = null;
+let busy = false;
+let timer = null;
+let activePlace = "";
+
+function placeId(value) {
+  value = value.trim();
+  if (/^\d+$/.test(value)) return value;
+  return value.match(/roblox\.com\/games\/(\d+)/i)?.[1] || null;
+}
+
+async function getServers(id, page = "") {
+  const params = new URLSearchParams({placeId:id});
+  if (page) params.set("cursor", page);
+  const response = await fetch("/api/servers?" + params);
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || "Request failed");
+  return data;
+}
+
+async function scan(reset = true) {
+  if (busy) return;
+  const id = placeId($("game").value);
+  if (!id) {
+    $("status").textContent = "Enter a valid game URL or Place ID.";
+    return;
+  }
+  if (!reset && id !== activePlace) return;
+
+  busy = true;
+  $("scan").disabled = true;
+  $("more").disabled = true;
+  $("status").textContent = "Loading public server information...";
+
+  try {
+    const data = await getServers(id, reset ? "" : cursor || "");
+    if (reset) {
+      servers = data.data || [];
+      activePlace = id;
+    } else {
+      servers = servers.concat(data.data || []);
+    }
+    cursor = data.nextPageCursor || null;
+    render();
+    updateStats();
+    $("status").textContent =
+      "Updated " + new Date().toLocaleTimeString();
+    $("more").disabled = !cursor;
+  } catch (error) {
+    $("status").textContent = "Error: " + error.message;
+  } finally {
+    busy = false;
+    $("scan").disabled = false;
+  }
+}
+
+function render() {
+  let list = servers.filter(s =>
+    s.id.toLowerCase().includes($("filter").value.toLowerCase())
+  );
+
+  const mode = $("sort").value;
+  list.sort((a,b) => {
+    if (mode === "least") return a.playing - b.playing;
+    if (mode === "space")
+      return (b.maxPlayers-b.playing)-(a.maxPlayers-a.playing);
+    return b.playing-a.playing;
+  });
+
+  const body = $("results");
+  body.replaceChildren();
+
+  if (!list.length) {
+    body.innerHTML = '<tr><td colspan="4">No matching servers.</td></tr>';
+    return;
+  }
+
+  list.forEach(s => {
+    const tr = document.createElement("tr");
+    const values = [
+      s.id.slice(0,12) + "...",
+      s.playing,
+      s.maxPlayers,
+      Math.max(0,s.maxPlayers-s.playing)
+    ];
+    values.forEach(value => {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+}
+
+function updateStats() {
+  $("count").textContent = servers.length;
+  $("players").textContent =
+    servers.reduce((n,s) => n+s.playing,0);
+  $("spaces").textContent =
+    servers.reduce((n,s) => n+Math.max(0,s.maxPlayers-s.playing),0);
+}
+
+$("scan").onclick = () => scan(true);
+$("more").onclick = () => scan(false);
+$("filter").oninput = render;
+$("sort").onchange = render;
+
+function setTimer() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  const ms = Number($("interval").value);
+  if (ms) timer = setInterval(() => {
+    if (!document.hidden && !busy) scan(true);
+  }, ms);
+}
+$("interval").onchange = setTimer;
+setTimer();
+
+function items() {
+  try { return JSON.parse(localStorage.getItem("watchlist") || "[]"); }
+  catch { return []; }
+}
+
+function showItems() {
+  const root = $("watchlist");
+  root.replaceChildren();
+  items().forEach(id => {
+    const row = document.createElement("div");
+    row.className = "item";
+    const text = document.createElement("span");
+    text.textContent = "Asset ID: " + id;
+    const button = document.createElement("button");
+    button.textContent = "Remove";
+    button.onclick = () => {
+      localStorage.setItem("watchlist",
+        JSON.stringify(items().filter(x => x !== id)));
+      showItems();
+    };
+    row.append(text,button);
+    root.appendChild(row);
+  });
+  if (!items().length) root.textContent = "No saved items.";
+}
+
+$("add").onclick = () => {
+  const id = $("asset").value.trim();
+  if (!/^\d+$/.test(id)) return alert("Enter a numeric asset ID.");
+  const saved = items();
+  if (saved.includes(id)) return alert("Already saved.");
+  saved.push(id);
+  localStorage.setItem("watchlist",JSON.stringify(saved));
+  $("asset").value = "";
+  showItems();
+};
+
+showItems();
+</script>
+</body>
+</html>
